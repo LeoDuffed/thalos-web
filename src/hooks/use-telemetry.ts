@@ -1,12 +1,19 @@
 import { useEffect, useState } from "react"
 import { limitToLast, onValue, orderByChild, query, ref } from "firebase/database"
 import { authenticateReader } from "@/lib/firebase"
-import { parseDeviceStatus, parseEvents, parseRadarReading } from "@/lib/telemetry"
+import { parseDeviceStatus, parseEvents } from "@/lib/telemetry"
+import { parseUartSnapshot } from "@/lib/uart"
+import { retainRadarDetection } from "@/lib/radar-persistence"
+import type { RadarDetection } from "@/lib/radar-persistence"
+import { parseUartSensors } from "@/lib/uart-sensors"
+import type { UartSnapshot } from "@/lib/uart"
+import type { MotorReading } from "@/lib/uart-sensors"
 import type { DeviceStatus, RadarReading, TelemetryEvent } from "@/lib/telemetry"
 
 type TelemetryState = {
   deviceId: string; status: DeviceStatus; reading: RadarReading | null
   events: TelemetryEvent[]; activity: TelemetryEvent[]
+  uart: UartSnapshot; motors: MotorReading | null; motorIssue: string | null; pcbHeartbeatAt: number | null
   loaded: boolean; connected: boolean; error: string | null; serverOffset: number
 }
 
@@ -26,7 +33,8 @@ function withActivity(state: TelemetryState, event: string, detail: string): Tel
 
 export function useTelemetry() {
   const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<TelemetryState>({ deviceId: "robot-01", status: parseDeviceStatus(null), reading: null, events: [], activity: [], loaded: false, connected: false, error: null, serverOffset: 0 })
+  const [lastDetection, setLastDetection] = useState<RadarDetection | null>(null)
+  const [state, setState] = useState<TelemetryState>({ deviceId: "robot-01", status: parseDeviceStatus(null), reading: null, events: [], activity: [], uart: parseUartSnapshot(null), motors: null, motorIssue: null, pcbHeartbeatAt: null, loaded: false, connected: false, error: null, serverOffset: 0 })
 
   useEffect(() => {
     let active = true
@@ -58,7 +66,7 @@ export function useTelemetry() {
         const base = `telemetry/devices/${deviceId}`
         const sources = [
           { key: "status", source: ref(database, `${base}/status`), parse: parseDeviceStatus },
-          { key: "reading", source: ref(database, `${base}/sensors/ld2450`), parse: parseRadarReading },
+          { key: "uart", source: ref(database, `${base}/uart`), parse: parseUartSnapshot },
           { key: "events", source: query(ref(database, "telemetry/events"), orderByChild("timestamp"), limitToLast(50)), parse: (value: unknown) => parseEvents(value, deviceId) },
         ] as const
 
@@ -67,10 +75,24 @@ export function useTelemetry() {
             if (!active || failed) return
             ready.add(key)
             const result = parse(snapshot.val())
+            const uartSnapshot = key === "uart" ? result as UartSnapshot : null
+            const sensors = uartSnapshot ? parseUartSensors(uartSnapshot) : null
+            if (uartSnapshot && sensors) {
+              setLastDetection(previous => retainRadarDetection(previous, sensors.lastDetection,
+                uartSnapshot.status?.session ?? null))
+            }
             setState((previous) => {
-              const next = { ...previous, [key]: result, loaded: ready.size === sources.length }
-              if (key !== "reading") return next
-              const reading = result as RadarReading | null
+              if (key !== "uart") return { ...previous, [key]: result, loaded: ready.size === sources.length }
+              const uart = uartSnapshot!
+              const sensorReadings = sensors!
+              const sameSession = uart.status?.session === previous.uart.status?.session
+              const reading = sensorReadings.radar ?? (sameSession ? previous.reading : null)
+              const next = { ...previous, uart, reading, loaded: ready.size === sources.length,
+                motors: sensorReadings.motors ?? (sameSession && !sensorReadings.motorIssue ? previous.motors : null),
+                motorIssue: sensorReadings.motorIssue,
+                pcbHeartbeatAt: sensorReadings.pcbHeartbeatAt ?? (sameSession ? previous.pcbHeartbeatAt : null),
+                error: uart.invalidPackets || uart.invalidStatus || uart.invalidHeartbeat
+                  ? "Se recibieron bloques UART inválidos. Revisa Testing para comprobar el enlace de la PCB." : null }
               if (reading?.valid && !previous.reading?.valid) return withActivity(next, "Lectura de radar recibida", reading.source === "simulated" ? "Ejemplo simulado, sin medición física." : "Primera lectura válida recibida en esta sesión.")
               if (reading?.valid && previous.reading?.valid && reading.targets.length !== previous.reading.targets.length) return withActivity(next, "Cambio de objetivos", `${previous.reading.targets.length} → ${reading.targets.length} objetivos${reading.source === "simulated" ? " · Simulado" : ""}.`)
               return next
@@ -84,5 +106,5 @@ export function useTelemetry() {
     return () => { active = false; unsubscribers.forEach((unsubscribe) => unsubscribe()) }
   }, [attempt])
 
-  return { ...state, retry: () => setAttempt((previous) => previous + 1) }
+  return { ...state, lastDetection, retry: () => setAttempt((previous) => previous + 1) }
 }

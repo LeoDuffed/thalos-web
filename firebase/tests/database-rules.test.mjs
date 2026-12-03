@@ -156,4 +156,60 @@ test('Firebase rules enforce reader/device boundaries and valid radar/thermal fr
     assert.deepEqual(await allowed(thermalPath, 'GET', undefined, anonymous), before)
   })
 
+  const uartPath = `${device}/uart`
+  const uartStatus = () => ({ session: '0123456789abcdef', updatedAt: { '.sv': 'timestamp' }, lastReceivedAt: Date.now(), lastSequence: 1, receivedBytes: 5, publishedBytes: 5, droppedBytes: 0, uartErrors: 0, queueDepth: 0 })
+  const uartChunk = (sequence = 1, changes = {}) => ({ session: '0123456789abcdef', sequence, encoding: 'base64', data: 'aG9sYQo=', byteLength: 5, receivedAt: Date.now(), ...changes })
+  await t.test('UART publishes heartbeat, statistics and bytes atomically without replacing sensors', async () => {
+    const before = await allowed(thermalPath, 'GET', undefined, anonymous)
+    await allowed(device, 'PATCH', { status: status(), 'uart/status': uartStatus(), 'uart/chunks/1': uartChunk() }, writer)
+    const actual = await allowed(uartPath, 'GET', undefined, anonymous)
+    assert.equal(actual.chunks[1].data, 'aG9sYQo=')
+    assert.deepEqual(await allowed(thermalPath, 'GET', undefined, anonymous), before)
+    await allowed(`${uartPath}/chunks/1`, 'PUT', uartChunk(129), writer)
+    assert.equal((await allowed(`${uartPath}/chunks/1`, 'GET', undefined, anonymous)).sequence, 129)
+  })
+  const heartbeat = (changes = {}) => ({ session: '0123456789abcdef', sequence: 1,
+    updatedAt: { '.sv': 'timestamp' }, message: 'ESP32-C6 comunicada con Firebase', ...changes })
+  await t.test('connection heartbeat works with no UART bytes and preserves sensor captures and history', async () => {
+    const before = await allowed(thermalPath, 'GET', undefined, anonymous)
+    const chunks = await allowed(`${uartPath}/chunks`, 'GET', undefined, anonymous)
+    await allowed(device, 'PATCH', { status: status(), 'uart/status': { ...uartStatus(), lastReceivedAt: 0,
+      lastSequence: 0, receivedBytes: 0, publishedBytes: 0 }, 'uart/heartbeat': heartbeat() }, writer)
+    const actual = await allowed(uartPath, 'GET', undefined, anonymous)
+    assert.equal(actual.heartbeat.message, 'ESP32-C6 comunicada con Firebase')
+    assert.equal(actual.heartbeat.sequence, 1)
+    assert.equal(actual.status.receivedBytes, 0)
+    assert.equal(actual.status.lastReceivedAt, 0)
+    assert.deepEqual(actual.chunks, chunks)
+    assert.deepEqual(await allowed(thermalPath, 'GET', undefined, anonymous), before)
+    await allowed(`${uartPath}/heartbeat`, 'PUT', heartbeat({ sequence: 2 }), writer)
+    assert.equal((await allowed(`${uartPath}/heartbeat`, 'GET', undefined, anonymous)).sequence, 2)
+  })
+  await t.test('connection heartbeat rejects readers, malformed data and deletions', async () => {
+    for (const auth of [undefined, anonymous, other]) await denied(`${uartPath}/heartbeat`, 'PUT', heartbeat(), auth)
+    await denied('/telemetry/devices/robot-02/uart/heartbeat', 'PUT', heartbeat(), writer)
+    for (const change of [{ sequence: 0 }, { sequence: 1.5 }, { session: 'bad' }, { updatedAt: Date.now() - 60000 },
+      { message: 'WiFi conectado' }, { password: 'secret' }])
+      await denied(`${uartPath}/heartbeat`, 'PUT', heartbeat(change), writer)
+    await denied(`${uartPath}/heartbeat/message`, 'DELETE', undefined, writer)
+    await denied(`${uartPath}/heartbeat`, 'DELETE', undefined, writer)
+  })
+  await t.test('UART writer is restricted to the device, canonical slots and bounded payloads', async () => {
+    for (const auth of [undefined, anonymous, other]) await denied(`${uartPath}/chunks/2`, 'PUT', uartChunk(2), auth)
+    await denied('/telemetry/devices/robot-02/uart/chunks/1', 'PUT', uartChunk(), writer)
+    for (const slot of ['128', '999', '01', '-1', 'anything']) await denied(`${uartPath}/chunks/${slot}`, 'PUT', uartChunk(), writer)
+    for (const changes of [{ sequence: -1 }, { session: 'bad' }, { encoding: 'text' }, { data: '====' }, { data: '' }, { byteLength: 193 }, { byteLength: 3 }, { receivedAt: Date.now() + 60000 }, { password: 'secret' }])
+      await denied(`${uartPath}/chunks/2`, 'PUT', uartChunk(2, changes), writer)
+    await allowed(`${uartPath}/chunks/2`, 'PUT', uartChunk(2, { receivedAt: Date.now() - 60000 }), writer)
+  })
+  await t.test('UART rejects invalid statistics, missing fields, deletions and unrelated children', async () => {
+    for (const changes of [{ queueDepth: 65 }, { droppedBytes: -1 }, { uartErrors: 1.5 }, { updatedAt: Date.now() - 60000 }, { password: 'secret' }])
+      await denied(`${uartPath}/status`, 'PUT', { ...uartStatus(), ...changes }, writer)
+    await denied(`${uartPath}/password`, 'PUT', 'secret', writer)
+    await denied(`${uartPath}/status`, 'DELETE', undefined, writer)
+    await denied(`${uartPath}/chunks/1/data`, 'DELETE', undefined, writer)
+    await denied(`${uartPath}/chunks/1`, 'DELETE', undefined, writer)
+    await denied(uartPath, 'DELETE', undefined, writer)
+  })
+
 })

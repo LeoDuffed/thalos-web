@@ -102,6 +102,91 @@
                 ".validate": false
               }
             }
+          },
+          "uart": {
+            "status": {
+              ".write": "auth != null && auth.uid === 'zAvi8jSz0eSn5T0vL4ECA1nQGns1' && newData.exists()",
+              ".validate": "newData.hasChildren(['updatedAt','session','receivedBytes','publishedBytes','droppedBytes','uartErrors','lastSequence','queueDepth','lastReceivedAt'])",
+              "updatedAt": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 8640000000000000 && newData.val() <= now + 2000 && newData.val() >= now - 15000"
+              },
+              "session": {
+                ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/)"
+              },
+              "receivedBytes": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "publishedBytes": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "droppedBytes": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "uartErrors": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "lastSequence": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+              },
+              "queueDepth": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 64"
+              },
+              "lastReceivedAt": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 8640000000000000 && newData.val() <= now + 2000"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "chunks": {
+              "$slot": {
+                ".write": "auth != null && auth.uid === 'zAvi8jSz0eSn5T0vL4ECA1nQGns1' && newData.exists()",
+                ".validate": "$slot.matches(/^([0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$/) && newData.hasChildren(['session','sequence','encoding','data','byteLength','receivedAt']) && newData.child('data').val().length === ((newData.child('byteLength').val() + 2 - (newData.child('byteLength').val() + 2) % 3) / 3) * 4",
+                "session": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/)"
+                },
+                "sequence": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+                },
+                "encoding": {
+                  ".validate": "newData.val() === 'base64'"
+                },
+                "data": {
+                  ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 256 && newData.val().matches(/^([A-Za-z0-9+\\/]{4})*([A-Za-z0-9+\\/]{2}==|[A-Za-z0-9+\\/]{3}=)?$/)"
+                },
+                "byteLength": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 192"
+                },
+                "receivedAt": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 8640000000000000 && newData.val() <= now + 2000"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            },
+            "heartbeat": {
+              ".write": "auth != null && auth.uid === 'zAvi8jSz0eSn5T0vL4ECA1nQGns1' && newData.exists()",
+              ".validate": "newData.hasChildren(['session','sequence','updatedAt','message'])",
+              "session": {
+                ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/)"
+              },
+              "sequence": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 4294967295"
+              },
+              "updatedAt": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 8640000000000000 && newData.val() <= now + 2000 && newData.val() >= now - 15000"
+              },
+              "message": {
+                ".validate": "newData.val() === 'ESP32-C6 comunicada con Firebase'"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
           }
         }
       },

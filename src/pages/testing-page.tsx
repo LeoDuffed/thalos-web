@@ -6,6 +6,7 @@ import type { TemperatureUnit } from "@/lib/thermal"
 import { getThermalReadingState } from "@/lib/thermal"
 import { ageLabel, formatTime } from "@/lib/telemetry"
 import { useThermalTelemetry } from "@/hooks/use-thermal-telemetry"
+import { UartConsole } from "@/components/uart-console"
 
 const inputClass = "w-full rounded-lg border border-black/15 bg-white px-3 py-2.5 text-sm outline-none focus-visible:border-black focus-visible:ring-1 focus-visible:ring-black"
 const buttonClass = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:cursor-not-allowed disabled:opacity-40"
@@ -100,12 +101,13 @@ export function TestingPage() {
           <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-neutral-500"><FlaskConical className="size-4" aria-hidden="true" /> Laboratorio de sensores</p>
           <span className="rounded-md border border-black/10 bg-neutral-50 px-3 py-1.5 text-xs text-neutral-500">AMG8831 · 8 × 8</span>
         </div>
-        <h1 className="mt-4 text-4xl font-medium tracking-[-0.05em] sm:text-5xl">Testing<span className="text-neutral-400"> / térmica</span></h1>
-        <p className="mt-4 max-w-2xl text-base leading-relaxed text-neutral-500">Una temperatura por píxel. Sigue las lecturas de tu matriz en vivo o explora un cuadro guardado de la consola.</p>
+        <h1 className="mt-4 text-4xl font-medium tracking-[-0.05em] sm:text-5xl">Testing<span className="text-neutral-400"> / sensores</span></h1>
+        <p className="mt-4 max-w-2xl text-base leading-relaxed text-neutral-500">Sigue los mensajes de la PCB en vivo y explora las lecturas de la matriz térmica.</p>
       </div>
     </section>
 
     <div className="mx-auto max-w-7xl space-y-5 px-5 pt-6 lg:px-8">
+      <UartConsole />
       <section className="space-y-4 rounded-xl border border-black/10 bg-white px-5 py-4 text-sm" aria-label="Origen de las temperaturas">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Origen de datos">

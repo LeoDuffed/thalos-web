@@ -36,6 +36,9 @@ export function RadarView({ targets, selectedSlot, current, onSelect }: { target
           {[-4, -2, 0, 2, 4].map((value) => <text key={value} x={origin.x - value * scale} y="526" textAnchor="middle" fill="#777" fontSize="11" fontFamily="monospace">{value > 0 ? "+" : ""}{value} m</text>)}
           <line x1="100" y1="505" x2="700" y2="505" stroke="white" strokeOpacity="0.12" />
           <text x="730" y="529" fill="#777" fontSize="11">X</text>
+          <rect x="382" y="452" width="36" height="36" rx="10" fill="white" />
+          <path d="M 392 470 L 408 470 M 400 462 L 400 478" stroke="#121212" strokeWidth="2" />
+          <text x="448" y="476" fill="#999" fontSize="10" letterSpacing="1">SENSOR / ROBOT 01</text>
           {visible.map((target) => {
             // Refleja la vista horizontal; conserva las mediciones originales del sensor.
             const x = origin.x - target.xMm / 1000 * scale
@@ -52,9 +55,6 @@ export function RadarView({ targets, selectedSlot, current, onSelect }: { target
               <text x={x + 23} y={y + 13} fill="#b5b5b5" fontSize="11" fontFamily="monospace">{target.distanceM.toFixed(2)} m</text>
             </g>
           })}
-          <rect x="382" y="452" width="36" height="36" rx="10" fill="white" />
-          <path d="M 392 470 L 408 470 M 400 462 L 400 478" stroke="#121212" strokeWidth="2" />
-          <text x="448" y="476" fill="#999" fontSize="10" letterSpacing="1">SENSOR / ROBOT 01</text>
         </svg>
         {visible.length === 0 && targets.length === 0 && <div className="pointer-events-none absolute inset-x-6 top-[40%] text-center"><Radar className="mx-auto size-7 text-white/35" aria-hidden="true" /><p className="mt-3 text-sm text-white/55">{current ? "Sin objetivos en esta lectura" : "Esperando una lectura vigente del sensor"}</p></div>}
       </div>

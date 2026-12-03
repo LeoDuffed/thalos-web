@@ -1,20 +1,19 @@
 import { useEffect, useState } from "react"
 import {
   Activity,
-  ArrowRight,
   Clock3,
-  Database,
   LocateFixed,
-  Radio,
   RefreshCw,
   Signal,
   Target,
-  Wifi,
 } from "lucide-react"
 import { RadarView } from "@/components/radar-view"
 import { targetColors } from "@/lib/radar-colors"
 import { useTelemetry } from "@/hooks/use-telemetry"
-import { ageLabel, formatTime, getReadingState } from "@/lib/telemetry"
+import { radarSourceLabel, UART_RADAR_TARGETS } from "@/lib/uart-sensors"
+import { selectRadarReading } from "@/lib/radar-persistence"
+import { UART_HEARTBEAT_TIMEOUT_MS } from "@/lib/uart"
+import { ageLabel, formatTime, getReadingState, isRecent } from "@/lib/telemetry"
 
 function ConnectionBadge({
   label,
@@ -49,10 +48,16 @@ function signed(value: number, decimals = 2) {
 }
 
 export function DashboardPage() {
+  const telemetry = useTelemetry()
+  return <DashboardView telemetry={telemetry} />
+}
+
+export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useTelemetry> }) {
   const {
     deviceId,
     status,
-    reading,
+    reading: latestReading,
+    lastDetection,
     events,
     activity,
     loaded,
@@ -60,23 +65,31 @@ export function DashboardPage() {
     error,
     serverOffset,
     retry,
-  } = useTelemetry()
+    uart, motors, motorIssue, pcbHeartbeatAt,
+  } = telemetry
   const [clock, setClock] = useState(() => Date.now())
   const [selectedSlot, setSelectedSlot] = useState(1)
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 1_000)
+    const timer = window.setInterval(() => setClock(Date.now()), 200)
     return () => window.clearInterval(timer)
   }, [])
 
   const now = clock + serverOffset
   const online = connected && loaded && !error
+  const { reading } = selectRadarReading(latestReading, lastDetection,
+    uart.status?.session ?? null, status, now, online)
   const { current, targets } = getReadingState(
     reading,
     status,
     now,
     online,
   )
-  const selected =targets.find((target) => target.slot === selectedSlot) ?? targets[0] ?? null
+  const espOnline = online && isRecent(status.lastSeenAt, now, UART_HEARTBEAT_TIMEOUT_MS)
+  const pcbActive = online && isRecent(uart.status?.lastReceivedAt ?? null, now)
+  const motorsCurrent = espOnline && !!motors && !motorIssue && isRecent(motors.updatedAt, now)
+  const slots = Array.from({ length: UART_RADAR_TARGETS }, (_, index) => index + 1)
+  const tableTargets = reading?.valid ? reading.targets : []
+  const selected = targets.find((target) => target.slot === selectedSlot) ?? targets[0] ?? null
   const nearest = targets.length ? Math.min(...targets.map((target) => target.distanceM)) : null
   const simulated = reading?.source === "simulated"
   const firebaseLabel = error ? "Error" : !loaded ? "Conectando" : connected ? "Conectado" : "Sin conexión"
@@ -85,8 +98,8 @@ export function DashboardPage() {
       icon: Target,
       label: "Objetivos detectados",
       value: current ? String(targets.length).padStart(2, "0") : "—",
-      unit: current ? "/ 3" : "",
-      detail: current ? simulated ? "Lectura de prueba" : "En la última lectura vigente" : "Esperando una lectura vigente",
+      unit: current ? "/ 6" : "",
+      detail: current ? simulated ? "Lectura de prueba" : "Vista estabilizada · margen de 1,5 s" : "Esperando una lectura vigente",
     },
     {
       icon: LocateFixed,
@@ -104,10 +117,10 @@ export function DashboardPage() {
     },
     {
       icon: Activity,
-      label: "Número de muestra",
+      label: "Bloque UART",
       value: reading?.valid ? `#${reading.sequence}` : "—",
       unit: "",
-      detail: "Secuencia enviada por el dispositivo",
+      detail: "Bloque donde comenzó la lectura del radar",
     },
   ]
   const timeline = [...events, ...activity]
@@ -118,22 +131,9 @@ export function DashboardPage() {
     <div className="min-h-screen bg-[#f6f6f6] pb-10">
       <section className="border-b border-black/10 bg-white">
         <div className="mx-auto max-w-360 px-5 py-8 lg:px-8 lg:py-10">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-          </div>
           <h1 className="mt-4 text-3xl font-medium tracking-[-0.045em] sm:text-4xl">
             Centro de control
           </h1>
-          <div
-            className="mt-6 flex flex-wrap gap-2"
-            aria-label="Estado de las conexiones"
-            aria-live="polite"
-          >
-            <ConnectionBadge
-              label="Firebase"
-              value={firebaseLabel}
-              tone={online ? "good" : error ? "warning" : "waiting"}
-            />
-          </div>
         </div>
       </section>
 
@@ -180,8 +180,8 @@ export function DashboardPage() {
             role="status"
             className="rounded-xl border border-black/10 bg-white p-4 text-sm text-neutral-600"
           >
-            Firebase está conectado. Todavía no hay lecturas del HLK-LD2450 para
-            este robot.
+            Firebase está conectado. Esperando coordenadas de LD1 y LD2 en el UART de la PCB.
+            Puedes comprobar los mensajes originales en Testing.
           </p>
         ) : simulated ? (
           <p
@@ -246,7 +246,7 @@ export function DashboardPage() {
               className="mt-5 grid grid-cols-3 gap-2"
               aria-label="Seleccionar objetivo"
             >
-              {[1, 2, 3].map((slot) => {
+              {slots.map((slot) => {
                 const present = targets.some((target) => target.slot === slot)
                 return (
                   <button
@@ -273,13 +273,13 @@ export function DashboardPage() {
             {selected ? (
               <>
                 <div className="mt-6 rounded-xl bg-[#121212] p-5 text-white">
-                  <p className="text-xs text-white/45">Distancia al sensor</p>
+                  <p className="text-xs text-white/45">Distancia calculada</p>
                   <p className="mt-4 font-mono text-4xl tracking-[-0.06em]">
                     {selected.distanceM.toFixed(2)}
                     <span className="ml-2 text-base text-white/40">m</span>
                   </p>
                   <p className="mt-4 text-[11px] text-white/45">
-                    T{selected.slot} ·{" "}
+                    T{selected.slot} · {radarSourceLabel(selected.radarSource)} ·{" "}
                     {current
                       ? simulated
                         ? "Muestra simulada"
@@ -291,13 +291,13 @@ export function DashboardPage() {
                   <div>
                     <dt className="text-xs text-neutral-400">Posición X</dt>
                     <dd className="mt-2 font-mono">
-                      {signed(selected.xMm / 1000)} m
+                      {signed(selected.xMm / 1000, 3)} m
                     </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-neutral-400">Posición Y</dt>
                     <dd className="mt-2 font-mono">
-                      {signed(selected.yMm / 1000)} m
+                      {signed(selected.yMm / 1000, 3)} m
                     </dd>
                   </div>
                   <div>
@@ -342,11 +342,12 @@ export function DashboardPage() {
             <div>
               <h2 className="text-base font-medium">Lecturas por objetivo</h2>
               <p className="mt-1 text-xs text-neutral-400">
-                Coordenadas respecto al sensor · distancia y ángulo calculados
+                Coordenadas fusionadas por la PCB · distancia y ángulo calculados
+                {reading?.updatedAt ? ` · ${formatTime(reading.updatedAt)}` : ""}
               </p>
             </div>
             <span className="rounded-md bg-neutral-100 px-2.5 py-1 font-mono text-[10px] text-neutral-500">
-              {current ? "MUESTRA VIGENTE" : "SIN LECTURA VIGENTE"}
+              {current ? "MUESTRA VIGENTE" : tableTargets.length ? "ÚLTIMO REPORTE · SIN VIGENCIA" : "SIN LECTURA VIGENTE"}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -355,6 +356,7 @@ export function DashboardPage() {
                 <tr>
                   {[
                     "Objetivo",
+                    "Origen",
                     "X (m)",
                     "Y (m)",
                     "Distancia (m)",
@@ -372,8 +374,8 @@ export function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/5">
-                {[1, 2, 3].map((slot) => {
-                  const target = targets.find((item) => item.slot === slot)
+                {slots.map((slot) => {
+                  const target = tableTargets.find((item) => item.slot === slot)
                   return (
                     <tr
                       key={slot}
@@ -398,8 +400,9 @@ export function DashboardPage() {
                         )}
                       </th>
                       {[
-                        target ? signed(target.xMm / 1000) : "—",
-                        target ? signed(target.yMm / 1000) : "—",
+                        target ? radarSourceLabel(target.radarSource) : "—",
+                        target ? signed(target.xMm / 1000, 3) : "—",
+                        target ? signed(target.yMm / 1000, 3) : "—",
                         target?.distanceM.toFixed(2) ?? "—",
                         target ? signed(target.angleDeg, 1) : "—",
                         target ? signed(target.speedCms / 100) : "—",
@@ -474,7 +477,7 @@ export function DashboardPage() {
                 </div>
                 <div>
                   <dt className="text-neutral-400">Sensor</dt>
-                  <dd className="mt-2">HLK-LD2450</dd>
+                  <dd className="mt-2">LD1 + LD2 · fusión de la PCB</dd>
                 </div>
                 <div>
                   <dt className="text-neutral-400">Último reporte ESP32</dt>
@@ -499,20 +502,20 @@ export function DashboardPage() {
                     Resolución reportada T{selected?.slot ?? "—"}
                   </dt>
                   <dd className="mt-2">
-                    {selected ? `${selected.resolutionMm} mm` : "Sin dato"}
+                    {selected?.resolutionMm != null ? `${selected.resolutionMm} mm` : "No incluida en la trama UART"}
                   </dd>
                 </div>
               </dl>
               <p className="mt-5 text-[11px] leading-relaxed text-neutral-400">
-                La resolución es un campo del protocolo; no equivale a precisión
-                de posición ni a confianza de clasificación. La velocidad
-                conserva el signo reportado por el radar.
+                Origen: LD1, LD2 o ambos radares. Los identificadores T1–T6 pertenecen
+                a cada lectura; la velocidad conserva el signo reportado por la PCB.
               </p>
               <div className="mt-4 flex gap-2 border-t border-black/5 pt-4 text-[11px] text-neutral-400">
                 <Signal className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  UART predeterminado: 256000 baudios · 10 tramas/s nominales.
-                  La tasa de publicación de la ESP32 puede ser menor.
+                  PCB → ESP32-C6: 115200 baudios. Se interpretan los mismos bloques que aparecen en Testing.
+                  Último latido PCB: {formatTime(pcbHeartbeatAt)}.
+                  {uart.status && ` Descartes de la ESP: ${uart.status.droppedBytes} bytes · errores UART: ${uart.status.uartErrors}.`}
                 </span>
               </div>
             </details>

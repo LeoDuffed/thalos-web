@@ -1,5 +1,6 @@
 export type RadarTarget = {
-  slot: number; xMm: number; yMm: number; speedCms: number; resolutionMm: number
+  slot: number; xMm: number; yMm: number; speedCms: number; resolutionMm: number | null
+  radarSource?: 1 | 2 | 3
   distanceM: number; angleDeg: number
 }
 export type RadarReading = {
