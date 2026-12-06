@@ -18,8 +18,7 @@ export function RadarView({ targets, selectedSlot, current, onSelect }: { target
   return (
     <section className="overflow-hidden rounded-2xl border border-black/10 bg-[#121212] text-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-5 sm:px-6">
-        <div><h2 className="text-base font-medium">Campo de detección</h2><p className="mt-1 text-xs text-white/45">Vista superior  </p></div>
-        <span className="rounded-md border border-white/15 px-2.5 py-1 font-mono text-[10px] tracking-wider text-white/60">{current ? "LECTURA VIGENTE" : "SIN LECTURA VIGENTE"}</span>
+        <div><h2 className="text-base font-medium">Campo de detección</h2></div>
       </div>
       <div className="relative px-2 pt-3 sm:px-5">
         <svg viewBox="0 0 800 550" className="block w-full" role="group" aria-label="Radar frontal en vista espejo, de 6 metros y 120 grados. Los puntos indican los objetivos reportados.">

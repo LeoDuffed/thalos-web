@@ -3,6 +3,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { parseUartSnapshot } from '../../src/lib/uart.ts'
+import { parseUartThermal } from '../../src/lib/uart-thermal.ts'
 
 const base = 'http://127.0.0.1:9005'
 const namespace = 'demo-thalos-rules'
@@ -167,6 +169,32 @@ test('Firebase rules enforce reader/device boundaries and valid radar/thermal fr
     assert.deepEqual(await allowed(thermalPath, 'GET', undefined, anonymous), before)
     await allowed(`${uartPath}/chunks/1`, 'PUT', uartChunk(129), writer)
     assert.equal((await allowed(`${uartPath}/chunks/1`, 'GET', undefined, anonymous)).sequence, 129)
+  })
+  await t.test('VL and all 64 AMG pixels cross existing UART rules without new permissions', async () => {
+    const pixels = Array.from({ length: 64 }, (_, i) => i === 0 ? -25 : 2000 + i * 25)
+    const text = 'VL Centro: 42 mm | edad=10 ms\r\n' +
+      `AMG8831 seq=7 age=12 ms pixels_cc=${JSON.stringify(pixels)}\r\n`
+    const bytes = Buffer.from(text)
+    const receivedAt = Date.now()
+    const patch = { status: status(), 'uart/status': { ...uartStatus(),
+      receivedBytes: bytes.length, publishedBytes: bytes.length,
+      lastSequence: Math.ceil(bytes.length / 192) } }
+    for (let offset = 0, sequence = 1; offset < bytes.length; offset += 192, sequence++) {
+      const block = bytes.subarray(offset, offset + 192)
+      patch[`uart/chunks/${sequence % 128}`] = uartChunk(sequence, {
+        data: block.toString('base64'), byteLength: block.length, receivedAt,
+      })
+    }
+    await allowed(device, 'PATCH', patch, writer)
+    const raw = await allowed(uartPath, 'GET', undefined, anonymous)
+    const snapshot = parseUartSnapshot(raw)
+    assert.equal(snapshot.invalidPackets, 0)
+    const decoded = parseUartThermal(snapshot)
+    assert.deepEqual(decoded.reading.pixels, pixels.map(value => value / 100))
+    assert.equal(decoded.reading.sequence, 7)
+    assert.equal(decoded.reading.updatedAt, receivedAt - 12)
+    await denied(device, 'PATCH', patch, anonymous)
+    await denied(device, 'PATCH', patch, other)
   })
   const heartbeat = (changes = {}) => ({ session: '0123456789abcdef', sequence: 1,
     updatedAt: { '.sv': 'timestamp' }, message: 'ESP32-C6 comunicada con Firebase', ...changes })

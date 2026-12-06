@@ -69,6 +69,18 @@ fuera de la fuente del Centro de control. Sus reglas se conservan para las
 pruebas y firmwares anteriores; los permisos de sensores siguen limitados a la
 cuenta del dispositivo.
 
+### Distancias VL y motivo de parada
+
+La vista Radar muestra tres tarjetas (izquierdo, centro y derecho) a partir de las líneas `VL Centro: 100 mm | edad=12 ms` y sus equivalentes laterales. Convierte milímetros a **centímetros**, con un decimal. Si falta una muestra, llega un diagnóstico de error, la captura tiene más de cinco segundos o se pierde la conexión, esa tarjeta muestra `sin deteccion`. Cada VL conserva su propia hora de captura; los latidos y los otros sensores no la renuevan.
+
+La tarjeta **Motivo de parada** usa los umbrales de detección pedidos para la web, en este orden:
+
+- **VL centro:** distancia menor o igual a **10 cm**.
+- **VL izquierdo o derecho:** distancia menor o igual a **5 cm** (izquierdo primero si coinciden).
+- **LD:** un objetivo a **2 m o menos**, siempre que ningún VL cumpla su umbral.
+
+El motivo se calcula con lecturas recientes, sin usar las detecciones retenidas visualmente durante 1,5 s. No confirma por sí solo que las ruedas ya se hayan detenido ni modifica el control físico de la PCB. Las distancias se reciben por los mismos bloques UART de Firebase, sin cambiar firmware ni reglas.
+
 ## Testing de la matriz térmica
 
 En `/testing` está el laboratorio para la AMG8831, con 64 píxeles, escala fija o automática, selección de píxeles y ajustes de orientación. Empieza sin mediciones ni datos simulados.
@@ -79,7 +91,15 @@ Los archivos se procesan en el navegador y no se envían a Firebase. Girar o ref
 
 El modo **En vivo** recibe las 64 temperaturas desde Firebase y conserva su hora de recepción en la ESP32. Si dejan de llegar durante cinco segundos, la última matriz se muestra como caducada; un heartbeat de la placa no la vuelve a hacer vigente. El modo **Carga manual** conserva las pruebas locales y no escribe en Firebase. La interpretación de lecturas está en `src/lib/thermal.ts` y la vista en `src/pages/testing-page.tsx`.
 
-Para preparar el envío real desde la NUCLEO, sigue [la guía de nucleo_firebase](firmware/nucleo_firebase/README.md): publica las reglas actualizadas y carga ese firmware en la ESP32. Las pruebas UART y el firmware anterior del LD2450 se conservan por separado. La NUCLEO continúa con el bloque UART5 ya verificado.
+La PCB STM32WBA55 envía las distancias con `VL Centro: 42 mm | edad=10 ms` (también `Izquierdo` y `Derecho`), o un diagnóstico de muestra ausente. Estas líneas aparecen directamente en **Mensajes UART**. Para la matriz, envía una línea por cuadro:
+
+```text
+AMG8831 seq=1 age=12 ms pixels_cc=[2200,2225,...]
+```
+
+El arreglo debe contener **exactamente 64 enteros**, en el orden del driver y en centésimas de °C (`2200` = `22 °C`); los puntos suspensivos del ejemplo solo abrevian la explicación. `age` es el tiempo transcurrido desde la captura del AMG y se resta de la recepción UART. La web espera la línea completa, reconstruye los cortes entre bloques y descarta tramas incompletas o con bloques perdidos. Conserva la última matriz como referencia si falta una muestra, sin renovar su hora. Al reiniciar la ESP descarta la matriz UART de la sesión anterior.
+
+La ESP32-C6 sigue enviando los mismos bloques de hasta 192 bytes a `telemetry/devices/robot-01/uart/chunks`; no necesita interpretar el AMG ni recibir otro firmware. **No hacen falta reglas nuevas**: el usuario de la ESP ya puede escribir esos bloques y la web autenticada puede leerlos. Se mantiene compatible la ruta anterior `sensors/amg8831`; si existen ambas, se usa la matriz con captura más reciente.
 
 ## Consola UART de la PCB con ESP32-C6
 

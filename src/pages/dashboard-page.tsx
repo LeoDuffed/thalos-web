@@ -1,47 +1,30 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
+import type { KeyboardEvent } from "react"
 import {
-  Activity,
   Clock3,
   LocateFixed,
+  Radar,
   RefreshCw,
+  Ruler,
   Signal,
+  ShieldAlert,
   Target,
+  Thermometer,
 } from "lucide-react"
 import { RadarView } from "@/components/radar-view"
+import { ThermalOverview } from "@/components/thermal-overview"
 import { targetColors } from "@/lib/radar-colors"
 import { useTelemetry } from "@/hooks/use-telemetry"
 import { radarSourceLabel, UART_RADAR_TARGETS } from "@/lib/uart-sensors"
+import { VL_SENSORS, vlDistanceCm } from "@/lib/vl-distances"
+import { getRobotStopSummary } from "@/lib/robot-motion"
 import { selectRadarReading } from "@/lib/radar-persistence"
-import { UART_HEARTBEAT_TIMEOUT_MS } from "@/lib/uart"
-import { ageLabel, formatTime, getReadingState, isRecent } from "@/lib/telemetry"
+import { ageLabel, formatTime, getReadingState } from "@/lib/telemetry"
 
-function ConnectionBadge({
-  label,
-  value,
-  tone,
-}: {
-  label: string
-  value: string
-  tone: "good" | "waiting" | "warning"
-}) {
-  const styles =
-    tone === "good"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-      : tone === "warning"
-        ? "border-amber-200 bg-amber-50 text-amber-900"
-        : "border-black/10 bg-neutral-50 text-neutral-500"
-  return (
-    <span
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] ${styles}`}
-    >
-      <span
-        className={`size-1.5 rounded-full ${tone === "good" ? "bg-emerald-600" : tone === "warning" ? "bg-amber-500" : "bg-neutral-400"}`}
-      />
-      <span className="font-medium">{label}</span>
-      <span>{value}</span>
-    </span>
-  )
-}
+const sensorViews = [
+  { id: "radar", label: "Radar", icon: Radar },
+  { id: "thermal", label: "Matriz térmica", icon: Thermometer },
+] as const
 
 function signed(value: number, decimals = 2) {
   return `${value > 0 ? "+" : ""}${value.toFixed(decimals)}`
@@ -65,8 +48,20 @@ export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useT
     error,
     serverOffset,
     retry,
-    uart, motors, motorIssue, pcbHeartbeatAt,
+    uart, pcbHeartbeatAt, vlDistances,
   } = telemetry
+  const [view, setView] = useState<"radar" | "thermal">("radar")
+  const viewId = useId()
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([])
+  function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const next = event.key === "ArrowRight" ? (index + 1) % sensorViews.length
+      : event.key === "ArrowLeft" ? (index + sensorViews.length - 1) % sensorViews.length
+      : event.key === "Home" ? 0 : event.key === "End" ? sensorViews.length - 1 : null
+    if (next === null) return
+    event.preventDefault()
+    setView(sensorViews[next].id)
+    tabButtons.current[next]?.focus()
+  }
   const [clock, setClock] = useState(() => Date.now())
   const [selectedSlot, setSelectedSlot] = useState(1)
   useEffect(() => {
@@ -84,15 +79,12 @@ export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useT
     now,
     online,
   )
-  const espOnline = online && isRecent(status.lastSeenAt, now, UART_HEARTBEAT_TIMEOUT_MS)
-  const pcbActive = online && isRecent(uart.status?.lastReceivedAt ?? null, now)
-  const motorsCurrent = espOnline && !!motors && !motorIssue && isRecent(motors.updatedAt, now)
   const slots = Array.from({ length: UART_RADAR_TARGETS }, (_, index) => index + 1)
   const tableTargets = reading?.valid ? reading.targets : []
   const selected = targets.find((target) => target.slot === selectedSlot) ?? targets[0] ?? null
   const nearest = targets.length ? Math.min(...targets.map((target) => target.distanceM)) : null
   const simulated = reading?.source === "simulated"
-  const firebaseLabel = error ? "Error" : !loaded ? "Conectando" : connected ? "Conectado" : "Sin conexión"
+  const stopSummary = getRobotStopSummary(vlDistances, latestReading, status, now, online)
   const summary = [
     {
       icon: Target,
@@ -115,13 +107,6 @@ export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useT
       unit: "",
       detail: ageLabel(reading?.updatedAt ?? null, now),
     },
-    {
-      icon: Activity,
-      label: "Bloque UART",
-      value: reading?.valid ? `#${reading.sequence}` : "—",
-      unit: "",
-      detail: "Bloque donde comenzó la lectura del radar",
-    },
   ]
   const timeline = [...events, ...activity]
     .sort((a, b) => b.timestamp - a.timestamp)
@@ -130,77 +115,24 @@ export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useT
   return (
     <div className="min-h-screen bg-[#f6f6f6] pb-10">
       <section className="border-b border-black/10 bg-white">
-        <div className="mx-auto max-w-360 px-5 py-8 lg:px-8 lg:py-10">
-          <h1 className="mt-4 text-3xl font-medium tracking-[-0.045em] sm:text-4xl">
+        <div className="mx-auto flex max-w-360 flex-col justify-between gap-5 px-5 pt-8 sm:flex-row sm:items-end lg:px-8 lg:pt-10">
+          <h1 className="mt-4 text-3xl font-medium tracking-[-0.045em] sm:pb-7 sm:text-4xl">
             Centro de control
           </h1>
+          <div role="tablist" aria-label="Vista del Centro de control" className="-mb-px flex max-w-full gap-1 self-end rounded-t-2xl border border-b-0 border-black/10 bg-neutral-100 p-1 pb-0">
+            {sensorViews.map(({ id, label, icon: Icon }, index) => <button
+              key={id} ref={element => { tabButtons.current[index] = element }} type="button" role="tab"
+              id={`${viewId}-${id}-tab`} aria-controls={`${viewId}-${id}-panel`}
+              aria-selected={view === id} tabIndex={view === id ? 0 : -1}
+              onClick={() => setView(id)} onKeyDown={event => navigateTabs(event, index)}
+              className={`relative inline-flex min-h-12 items-center gap-2 rounded-t-xl px-4 py-3 text-sm transition-colors focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-black sm:px-5 ${view === id ? "bg-white font-medium text-black shadow-[0_-1px_4px_#00000005]" : "text-neutral-500 hover:bg-white/60 hover:text-neutral-800"}`}>
+              <Icon className="size-4 shrink-0" aria-hidden="true" />{label}
+            </button>)}
+          </div>
         </div>
       </section>
 
-      <div className="mx-auto max-w-360 space-y-5 px-5 pt-6 lg:px-8">
-        {error ? (
-          <div
-            role="alert"
-            className="flex flex-col items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-center"
-          >
-            <p>{error}</p>
-            <button
-              type="button"
-              onClick={retry}
-              className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-black px-4 py-2 text-xs font-medium text-white"
-            >
-              <RefreshCw className="size-3.5" />
-              Reintentar
-            </button>
-          </div>
-        ) : !loaded ? (
-          <p
-            role="status"
-            className="rounded-xl border border-black/10 bg-white p-4 text-sm text-neutral-500"
-          >
-            Conectando y leyendo la telemetría…
-          </p>
-        ) : !connected ? (
-          <p
-            role="status"
-            className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"
-          >
-            Sin conexión con Firebase. Los objetivos se ocultarán hasta recibir
-            una lectura vigente.
-          </p>
-        ) : reading?.issue ? (
-          <p
-            role="alert"
-            className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"
-          >
-            {reading.issue} El estado de la detección queda pendiente.
-          </p>
-        ) : !reading ? (
-          <p
-            role="status"
-            className="rounded-xl border border-black/10 bg-white p-4 text-sm text-neutral-600"
-          >
-            Firebase está conectado. Esperando coordenadas de LD1 y LD2 en el UART de la PCB.
-            Puedes comprobar los mensajes originales en Testing.
-          </p>
-        ) : simulated ? (
-          <p
-            role="status"
-            className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"
-          >
-            Estos datos son un ejemplo simulado. La conexión con el sensor
-            físico todavía está pendiente.
-          </p>
-        ) : !current ? (
-          <p
-            role="status"
-            className="rounded-xl border border-black/10 bg-white p-4 text-sm text-neutral-600"
-          >
-            Sin lectura vigente del sensor o sin reporte reciente de la ESP32.
-            Los objetivos permanecen ocultos hasta recibir datos actuales.
-          </p>
-        ) : null}
-
+      <div role="tabpanel" id={`${viewId}-radar-panel`} aria-labelledby={`${viewId}-radar-tab`} hidden={view !== "radar"} className="mx-auto max-w-360 space-y-5 px-5 pt-6 lg:px-8">
         <section
           className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
           aria-label="Resumen del radar"
@@ -223,6 +155,33 @@ export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useT
               <p className="mt-2 text-[11px] text-neutral-400">{detail}</p>
             </article>
           ))}
+          <article aria-label="Motivo de parada" className="rounded-2xl border border-black/10 bg-white p-5">
+            <div className="flex items-center justify-between gap-3 text-neutral-500">
+              <p className="text-xs">Motivo de parada</p>
+              <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+            </div>
+            <p role="status" className={`mt-5 text-xl font-medium tracking-tight ${stopSummary.tone === "warning" ? "text-amber-700" : "text-neutral-600"}`}>
+              {stopSummary.value}
+            </p>
+            <p className="mt-2 text-[11px] leading-relaxed text-neutral-500">{stopSummary.detail}</p>
+            <p className="mt-2 text-[10px] text-neutral-400">Según las distancias recibidas</p>
+          </article>
+        </section>
+
+        <section aria-label="Distancias de los sensores VL" className="grid gap-3 sm:grid-cols-3">
+          {VL_SENSORS.map(sensor => {
+            const distance = vlDistanceCm(vlDistances[sensor.id], status, now, online)
+            return <article key={sensor.id} aria-label={sensor.label} className="rounded-2xl border border-black/10 bg-white p-5">
+              <div className="flex items-center justify-between gap-3 text-neutral-500">
+                <h2 className="text-xs font-normal">{sensor.label}</h2>
+                <Ruler className="size-4 shrink-0" aria-hidden="true" />
+              </div>
+              <p className="mt-4 font-mono text-3xl font-medium tracking-tight tabular-nums">
+                {distance === null ? <span className="font-sans text-lg font-normal tracking-normal text-neutral-400">sin deteccion</span>
+                  : <>{distance.toFixed(1)}<span className="ml-2 text-sm font-normal text-neutral-400">cm</span></>}
+              </p>
+            </article>
+          })}
         </section>
 
         <div className="grid items-stretch gap-5 lg:grid-cols-[1.65fr_1fr]">
@@ -465,62 +424,10 @@ export function DashboardView({ telemetry }: { telemetry: ReturnType<typeof useT
               )}
             </ol>
           </section>
-          <section className="space-y-5">
-            <details className="rounded-2xl border border-black/10 bg-white p-5 sm:p-6">
-              <summary className="cursor-pointer text-sm font-medium">
-                Detalle técnico
-              </summary>
-              <dl className="mt-5 grid grid-cols-2 gap-5 text-xs">
-                <div>
-                  <dt className="text-neutral-400">Dispositivo</dt>
-                  <dd className="mt-2 font-mono">{deviceId}</dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-400">Sensor</dt>
-                  <dd className="mt-2">LD1 + LD2 · fusión de la PCB</dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-400">Último reporte ESP32</dt>
-                  <dd className="mt-2">{formatTime(status.lastSeenAt)}</dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-400">Señal WiFi</dt>
-                  <dd className="mt-2">
-                    {status.wifiRssiDbm === null
-                      ? "Sin dato"
-                      : `${status.wifiRssiDbm} dBm`}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-400">Firmware ESP32</dt>
-                  <dd className="mt-2 break-all">
-                    {status.firmware ?? "Sin dato"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-400">
-                    Resolución reportada T{selected?.slot ?? "—"}
-                  </dt>
-                  <dd className="mt-2">
-                    {selected?.resolutionMm != null ? `${selected.resolutionMm} mm` : "No incluida en la trama UART"}
-                  </dd>
-                </div>
-              </dl>
-              <p className="mt-5 text-[11px] leading-relaxed text-neutral-400">
-                Origen: LD1, LD2 o ambos radares. Los identificadores T1–T6 pertenecen
-                a cada lectura; la velocidad conserva el signo reportado por la PCB.
-              </p>
-              <div className="mt-4 flex gap-2 border-t border-black/5 pt-4 text-[11px] text-neutral-400">
-                <Signal className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  PCB → ESP32-C6: 115200 baudios. Se interpretan los mismos bloques que aparecen en Testing.
-                  Último latido PCB: {formatTime(pcbHeartbeatAt)}.
-                  {uart.status && ` Descartes de la ESP: ${uart.status.droppedBytes} bytes · errores UART: ${uart.status.uartErrors}.`}
-                </span>
-              </div>
-            </details>
-          </section>
         </div>
+      </div>
+      <div role="tabpanel" id={`${viewId}-thermal-panel`} aria-labelledby={`${viewId}-thermal-tab`} hidden={view !== "thermal"} className="mx-auto max-w-360 px-5 pt-6 lg:px-8">
+        <ThermalOverview />
       </div>
     </div>
   )

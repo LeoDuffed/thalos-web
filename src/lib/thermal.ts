@@ -77,12 +77,13 @@ export function thermalColor(value: number, range: ColorRange) {
   return { background: `rgb(${rgb.join(", ")})`, foreground: light > 0.179 ? "#000000" : "#ffffff" }
 }
 
-// girar o reflejar cambia la vista; cada píxel conserva su índice y su valor original
+// La última fila recibida corresponde a la parte superior del sensor montado.
+// Girar o reflejar cambia la vista; cada píxel conserva su índice y su valor original.
 export function displayPixelIndex(row: number, col: number, turns: number, mirrored: boolean) {
   let r = row
   let c = mirrored ? THERMAL_SIZE - 1 - col : col
   for (let i = 0; i < ((turns % 4) + 4) % 4; i++) [r, c] = [THERMAL_SIZE - 1 - c, r]
-  return r * THERMAL_SIZE + c
+  return (THERMAL_SIZE - 1 - r) * THERMAL_SIZE + c
 }
 
 

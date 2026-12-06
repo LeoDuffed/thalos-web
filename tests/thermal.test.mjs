@@ -58,9 +58,13 @@ test("cada giro y reflejo conserva los 64 píxeles sin duplicar ni perder medici
       assert.deepEqual([...indices].sort((a, b) => a - b), Array.from({ length: 64 }, (_, index) => index))
     }
   }
-  assert.equal(displayPixelIndex(0, 0, 1, false), 56)
-  assert.equal(displayPixelIndex(0, 0, 0, true), 7)
-  assert.equal(displayPixelIndex(3, 2, 4, false), 26)
+  assert.equal(displayPixelIndex(0, 0, 0, false), 56)
+  assert.equal(displayPixelIndex(0, 7, 0, false), 63)
+  assert.equal(displayPixelIndex(7, 0, 0, false), 0)
+  assert.equal(displayPixelIndex(7, 7, 0, false), 7)
+  assert.equal(displayPixelIndex(0, 0, 1, false), 0)
+  assert.equal(displayPixelIndex(0, 0, 0, true), 63)
+  assert.equal(displayPixelIndex(3, 2, 4, false), 34)
 })
 
 test("los colores saturan fuera de la escala sin cambiar la temperatura original", () => {

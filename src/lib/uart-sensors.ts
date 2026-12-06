@@ -1,4 +1,8 @@
-import { decodeUartLines } from "./uart.ts"
+import { emptyVlDistances, parseVlDistance } from "./vl-distances.ts"
+import type { VlDistances } from "./vl-distances.ts"
+import { completeUartLines } from "./uart.ts"
+import { parseRobotMotion } from "./robot-motion.ts"
+import type { RobotMotionReading } from "./robot-motion.ts"
 import type { UartLine, UartSnapshot } from "./uart.ts"
 import type { RadarReading, RadarTarget } from "./telemetry.ts"
 
@@ -8,6 +12,8 @@ export type MotorReading = { updatedAt: number; a: MotorState; b: MotorState }
 export type UartSensors = {
   radar: RadarReading | null; lastDetection: RadarReading | null; motors: MotorReading | null
   motorIssue: string | null; pcbHeartbeatAt: number | null
+  motion: RobotMotionReading | null; motionIssue: string | null
+  vlDistances: VlDistances
 }
 
 export function radarSourceLabel(source?: 1 | 2 | 3) {
@@ -51,19 +57,19 @@ function parseMotors(text: string, updatedAt: number): MotorReading | null {
 }
 
 export function parseUartSensors(snapshot: UartSnapshot): UartSensors {
-  const result: UartSensors = { radar: null, lastDetection: null, motors: null, motorIssue: null, pcbHeartbeatAt: null }
-  // Un historial circular puede empezar en mitad de una linea. Se descarta ese
-  // fragmento y tambien el primer fragmento despues de cada bloque perdido.
-  let framed = snapshot.packets[0]?.sequence === 1
-  for (const line of decodeUartLines(snapshot.packets)) {
-    if (line.gap) { framed = false; continue }
-    if (!framed) { if (!line.partial) framed = true; continue }
-    if (line.partial) continue
+  const result: UartSensors = { radar: null, lastDetection: null, motors: null, motorIssue: null, pcbHeartbeatAt: null, motion: null, motionIssue: null, vlDistances: emptyVlDistances() }
+  for (const line of completeUartLines(snapshot.packets)) {
     const text = line.text.trim()
+    const vl = parseVlDistance(line)
+    if (vl) result.vlDistances[vl.sensor] = vl.reading
     const radar = parseUartRadar(line)
     if (radar) {
       result.radar = radar
       if (radar.valid && radar.targets.length > 0) result.lastDetection = radar
+    }
+    if (text.startsWith("Motores:")) {
+      result.motion = parseRobotMotion(line)
+      result.motionIssue = result.motion ? null : "La trama UART de control de movimiento es inválida."
     }
     if (text === "Heartbeat!!") result.pcbHeartbeatAt = line.receivedAt
     if (text.startsWith("A:")) {

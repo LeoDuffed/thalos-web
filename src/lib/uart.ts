@@ -135,6 +135,18 @@ export function decodeUartLines(packets: readonly UartPacket[]): UartLine[] {
   return lines
 }
 
+
+// El primer fragmento de un historial circular o tras una perdida puede ser
+// la cola de una trama. Solo interpreta lineas cuyo comienzo se conoce.
+export function completeUartLines(packets: readonly UartPacket[]): UartLine[] {
+  let framed = packets[0]?.sequence === 1
+  return decodeUartLines(packets).filter(line => {
+    if (line.gap) { framed = false; return false }
+    if (!framed) { if (!line.partial) framed = true; return false }
+    return !line.partial
+  })
+}
+
 export function buildUartLines(packets: readonly UartPacket[]): UartLine[] {
   return decodeUartLines(packets).slice(-UART_VISIBLE_LINES)
 }

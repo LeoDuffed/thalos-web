@@ -8,12 +8,17 @@ import type { RadarDetection } from "@/lib/radar-persistence"
 import { parseUartSensors } from "@/lib/uart-sensors"
 import type { UartSnapshot } from "@/lib/uart"
 import type { MotorReading } from "@/lib/uart-sensors"
+import { emptyVlDistances, retainVlDistances } from "@/lib/vl-distances"
+import type { VlDistances } from "@/lib/vl-distances"
+import type { RobotMotionReading } from "@/lib/robot-motion"
 import type { DeviceStatus, RadarReading, TelemetryEvent } from "@/lib/telemetry"
 
 type TelemetryState = {
   deviceId: string; status: DeviceStatus; reading: RadarReading | null
   events: TelemetryEvent[]; activity: TelemetryEvent[]
   uart: UartSnapshot; motors: MotorReading | null; motorIssue: string | null; pcbHeartbeatAt: number | null
+  motion: RobotMotionReading | null; motionIssue: string | null
+  vlDistances: VlDistances
   loaded: boolean; connected: boolean; error: string | null; serverOffset: number
 }
 
@@ -34,7 +39,7 @@ function withActivity(state: TelemetryState, event: string, detail: string): Tel
 export function useTelemetry() {
   const [attempt, setAttempt] = useState(0)
   const [lastDetection, setLastDetection] = useState<RadarDetection | null>(null)
-  const [state, setState] = useState<TelemetryState>({ deviceId: "robot-01", status: parseDeviceStatus(null), reading: null, events: [], activity: [], uart: parseUartSnapshot(null), motors: null, motorIssue: null, pcbHeartbeatAt: null, loaded: false, connected: false, error: null, serverOffset: 0 })
+  const [state, setState] = useState<TelemetryState>({ deviceId: "robot-01", status: parseDeviceStatus(null), reading: null, events: [], activity: [], uart: parseUartSnapshot(null), motors: null, motorIssue: null, pcbHeartbeatAt: null, motion: null, motionIssue: null, vlDistances: emptyVlDistances(), loaded: false, connected: false, error: null, serverOffset: 0 })
 
   useEffect(() => {
     let active = true
@@ -90,6 +95,9 @@ export function useTelemetry() {
               const next = { ...previous, uart, reading, loaded: ready.size === sources.length,
                 motors: sensorReadings.motors ?? (sameSession && !sensorReadings.motorIssue ? previous.motors : null),
                 motorIssue: sensorReadings.motorIssue,
+                motion: sensorReadings.motion ?? (sameSession && !sensorReadings.motionIssue ? previous.motion : null),
+                motionIssue: sensorReadings.motionIssue,
+                vlDistances: retainVlDistances(previous.vlDistances, sensorReadings.vlDistances, sameSession),
                 pcbHeartbeatAt: sensorReadings.pcbHeartbeatAt ?? (sameSession ? previous.pcbHeartbeatAt : null),
                 error: uart.invalidPackets || uart.invalidStatus || uart.invalidHeartbeat
                   ? "Se recibieron bloques UART inválidos. Revisa Testing para comprobar el enlace de la PCB." : null }
